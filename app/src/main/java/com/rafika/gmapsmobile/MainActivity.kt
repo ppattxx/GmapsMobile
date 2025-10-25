@@ -18,29 +18,42 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.textfield.TextInputEditText
-import java.lang.Exception
 
 class MainActivity : AppCompatActivity(), OnMapReadyCallback {
 
-    private lateinit var mMap: GoogleMap
+    private companion object {
+        const val DEFAULT_ZOOM_LEVEL = 15f
+        const val MIN_LATITUDE = -90.0
+        const val MAX_LATITUDE = 90.0
+        const val MIN_LONGITUDE = -180.0
+        const val MAX_LONGITUDE = 180.0
+    }
+
+    private lateinit var map: GoogleMap
     private lateinit var fusedLocationClient: FusedLocationProviderClient
-    private lateinit var etLat: TextInputEditText
-    private lateinit var etLng: TextInputEditText
-    private lateinit var btnSearch: Button
-    private lateinit var fabMyLocation: FloatingActionButton
+    private lateinit var latitudeInput: TextInputEditText
+    private lateinit var longitudeInput: TextInputEditText
+    private lateinit var searchButton: Button
+    private lateinit var myLocationButton: FloatingActionButton
 
     private val locationPermissionRequest = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
+        val hasFineLocationPermission = permissions.getOrDefault(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            false
+        )
+        val hasCoarseLocationPermission = permissions.getOrDefault(
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            false
+        )
+
         when {
-            permissions.getOrDefault(Manifest.permission.ACCESS_FINE_LOCATION, false) -> {
-                getMyCurrentLocation()
-            }
-            permissions.getOrDefault(Manifest.permission.ACCESS_COARSE_LOCATION, false) -> {
-                getMyCurrentLocation()
+            hasFineLocationPermission || hasCoarseLocationPermission -> {
+                getCurrentLocation()
             }
             else -> {
-                Toast.makeText(this, "Izin lokasi ditolak", Toast.LENGTH_SHORT).show()
+                showToast("Izin lokasi ditolak")
             }
         }
     }
@@ -48,100 +61,132 @@ class MainActivity : AppCompatActivity(), OnMapReadyCallback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-
-        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
-        etLat = findViewById(R.id.et_lat)
-        etLng = findViewById(R.id.et_lng)
-        btnSearch = findViewById(R.id.btn_search)
-        fabMyLocation = findViewById(R.id.fab_my_location)
-        val mapFragment = supportFragmentManager
-            .findFragmentById(R.id.map) as SupportMapFragment
-        mapFragment.getMapAsync(this)
-
-        setupActionListeners()
+        initializeComponents()
+        setupMap()
+        setupClickListeners()
     }
 
     override fun onMapReady(googleMap: GoogleMap) {
-        mMap = googleMap
-
-        mMap.uiSettings.isZoomControlsEnabled = true
-        mMap.uiSettings.isIndoorLevelPickerEnabled = true
-        mMap.uiSettings.isCompassEnabled = true
-        mMap.uiSettings.isMapToolbarEnabled = true
+        map = googleMap
+        configureMapSettings()
         requestLocationPermission()
     }
 
-    private fun setupActionListeners() {
-        btnSearch.setOnClickListener {
-            addMarkerFromInput()
-        }
-        fabMyLocation.setOnClickListener {
-            getMyCurrentLocation()
+    private fun initializeComponents() {
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+        latitudeInput = findViewById(R.id.et_lat)
+        longitudeInput = findViewById(R.id.et_lng)
+        searchButton = findViewById(R.id.btn_search)
+        myLocationButton = findViewById(R.id.fab_my_location)
+    }
+
+    private fun setupMap() {
+        val mapFragment = supportFragmentManager
+            .findFragmentById(R.id.map) as SupportMapFragment
+        mapFragment.getMapAsync(this)
+    }
+
+    private fun setupClickListeners() {
+        searchButton.setOnClickListener { addMarkerFromInput() }
+        myLocationButton.setOnClickListener { getCurrentLocation() }
+    }
+
+    private fun configureMapSettings() {
+        map.uiSettings.apply {
+            isZoomControlsEnabled = true
+            isIndoorLevelPickerEnabled = true
+            isCompassEnabled = true
+            isMapToolbarEnabled = true
         }
     }
 
     private fun requestLocationPermission() {
-        if (ContextCompat.checkSelfPermission(
-                this.applicationContext,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-        ) {
-            getMyCurrentLocation()
+        if (hasLocationPermission()) {
+            getCurrentLocation()
         } else {
-            locationPermissionRequest.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
+            launchPermissionRequest()
         }
     }
 
+    private fun hasLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
-    private fun getMyCurrentLocation() {
-        if (ContextCompat.checkSelfPermission(
-                this.applicationContext,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-        ) {
-            mMap.isMyLocationEnabled = true
-            fusedLocationClient.lastLocation.addOnSuccessListener { location ->
-                if (location != null) {
-                    val currentLatLng = LatLng(location.latitude, location.longitude)
-                    mMap.animateCamera(CameraUpdateFactory.newLatLngZoom(currentLatLng, 15f))
-                } else {
-                    Toast.makeText(this, "Gagal mendapatkan lokasi. Aktifkan GPS Anda.", Toast.LENGTH_SHORT).show()
-                }
-            }
-        } else {
+    private fun launchPermissionRequest() {
+        locationPermissionRequest.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
+
+    private fun getCurrentLocation() {
+        if (!hasLocationPermission()) {
             requestLocationPermission()
+            return
+        }
+
+        map.isMyLocationEnabled = true
+        fusedLocationClient.lastLocation.addOnSuccessListener { location ->
+            location?.let {
+                val currentPosition = LatLng(it.latitude, it.longitude)
+                animateCameraToPosition(currentPosition)
+            } ?: run {
+                showToast("Gagal mendapatkan lokasi. Aktifkan GPS Anda.")
+            }
         }
     }
 
     private fun addMarkerFromInput() {
-        val latString = etLat.text.toString()
-        val lngString = etLng.text.toString()
+        val latitudeText = latitudeInput.text.toString()
+        val longitudeText = longitudeInput.text.toString()
 
-        if (latString.isEmpty() || lngString.isEmpty()) {
-            Toast.makeText(this, "Latitude dan Longitude tidak boleh kosong", Toast.LENGTH_SHORT).show()
+        if (latitudeText.isEmpty() || longitudeText.isEmpty()) {
+            showToast("Latitude dan Longitude tidak boleh kosong")
             return
         }
 
         try {
-            val lat = latString.toDouble()
-            val lng = lngString.toDouble()
+            val latitude = latitudeText.toDouble()
+            val longitude = longitudeText.toDouble()
 
-            if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-                Toast.makeText(this, "Koordinat tidak valid", Toast.LENGTH_SHORT).show()
+            if (!isValidCoordinate(latitude, longitude)) {
+                showToast("Koordinat tidak valid")
                 return
             }
 
-            val newLocation = LatLng(lat, lng)
-            mMap.addMarker(MarkerOptions().position(newLocation).title("Marker dari Input"))
-            mMap.animateCamera(CameraUpdateFactory.newLatLngZoom(newLocation, 15f))
-
-        } catch (e: Exception) {
-            Toast.makeText(this, "Input koordinat tidak valid", Toast.LENGTH_SHORT).show()
+            val position = LatLng(latitude, longitude)
+            addMarkerAtPosition(position, "Marker dari Input")
+            animateCameraToPosition(position)
+        } catch (e: NumberFormatException) {
+            showToast("Input koordinat tidak valid")
         }
+    }
+
+    private fun isValidCoordinate(latitude: Double, longitude: Double): Boolean {
+        return latitude in MIN_LATITUDE..MAX_LATITUDE &&
+                longitude in MIN_LONGITUDE..MAX_LONGITUDE
+    }
+
+    private fun addMarkerAtPosition(position: LatLng, title: String) {
+        map.addMarker(
+            MarkerOptions()
+                .position(position)
+                .title(title)
+        )
+    }
+
+    private fun animateCameraToPosition(position: LatLng) {
+        map.animateCamera(
+            CameraUpdateFactory.newLatLngZoom(position, DEFAULT_ZOOM_LEVEL)
+        )
+    }
+
+    private fun showToast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 }
